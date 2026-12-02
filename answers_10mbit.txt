@@ -1,0 +1,6 @@
+0
+../../trng_output_10Mbit.bin
+1
+0
+10
+1

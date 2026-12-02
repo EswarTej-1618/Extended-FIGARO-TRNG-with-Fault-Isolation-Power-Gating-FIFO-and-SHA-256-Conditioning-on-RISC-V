@@ -1,0 +1,233 @@
+A Reliability-, Energy-, and Throughput-Aware
+CSR Extension for FiGaRO-Based TRNGs in
+RISC-V Processors
+Complete Updated Project Plan — Three-Extension TRNG-CSR Architecture
+This single title covers all three contributions and directly signals a coherent, multi-axis design-
+space contribution — not three bolted-on features.
+1. The Three Extensions, Unified
+#
+Extension
+Problem in base
+paper
+What you add
+What you measure
+1
+Fault Isolation
+One faulty stage →
+global DEAD state →
+full system reset
+required
+Per-stage fault
+masking; system
+keeps running on N-1
+stages
+Entropy (HS/Hmin) vs.
+number of disabled
+stages; recovery
+latency
+2
+Demand-Driven
+Power Gating
+ROs run continuously
+even when host isn't
+reading → wasted
+dynamic power
+Host-controlled 
+ENABLE bit + clock-
+gating + warm-up
+delay
+Power (Vivado
+estimate + external
+meter) vs. duty cycle;
+entropy vs. warm-up
+delay
+3
+Burst/FIFO
+Read Mode
+Every 16-bit read
+stalls the host while
+regeneration happens
+Small output FIFO
+decoupling generation
+from host reads
+Throughput (Mbps) vs.
+FIFO depth; host-stall
+cycles
+All three share one modified trng_top.v + one extended CSR — this is what makes it one
+paper, not three.
+2. Updated CSR Register Map (32-bit)
+Bits
+Name
+Meaning
+31:30
+OPST
+BIST(00) / WAIT(01) / ES16(10) / DEAD(11) —
+DEAD now only when all 8 stages fail
+29:27
+ACTIVE_STAGES[2:0]
+Live count of healthy stages (0–8) — [Ext. 1]
+26
+ENABLE
+Host-writable: 1 = oscillate, 0 = clock-gate all stages — 
+[Ext. 2]
+25:24
+FIFO_COUNT[1:0]
+Current FIFO fill level (0–3, for depth-4 FIFO; widen if
+deeper) — [Ext. 3]
+23:16
+STAGE_FAULT[7:0]
+Per-stage fault bitmap (1 = that stage isolated) — [Ext. 1]
+15:0
+Entropy
+16-bit random word (head of FIFO)
+This fully reuses the reserved/custom bit ranges from the original paper's Table 1 — nothing
+needed outside the existing 32-bit register, which is a nice "minimal footprint" point for your
+paper.
+3. Verilog Module Hierarchy
+trng_top.v
+├── figaro_stage.v  (×8)
+│   ├── firo.v  (×4)
+│   ├── garo.v  (×4)
+│   ├── xor_tree.v
+│   └── health_test.v   (RCT + APT, NIST SP 800-90B)
+│
+├── fault_isolation_ctrl.v      [Ext. 1 — NEW]
+│     - monitors health_test.fault_flag per stage
+│     - masks faulty stage from output XOR combination
+│     - updates ACTIVE_STAGES, STAGE_FAULT bitmap
+│     - asserts DEAD only if ACTIVE_STAGES == 0
+│
+├── power_gate_ctrl.v           [Ext. 2 — NEW]
+│     - registers ENABLE from CSR
+│     - clock-gates (BUFGCE or enable-AND on clock enable) all 8 stages when ENABLE=0
+│     - drives WAIT state + warm-up counter on ENABLE 0→1 transition
+│     - warm-up depth is a parameter you sweep experimentally
+│
+├── entropy_fifo.v              [Ext. 3 — NEW]
+│     - small dual-clock-safe FIFO, parametrized depth (start DEPTH=4, 16-bit words)
+│     - write side: pushes new 16-bit word whenever generation completes AND fifo not full
+│     - read side: CSR read pops FIFO head, decrements FIFO_COUNT
+│     - exposes FIFO_COUNT to CSR
+│
+└── csr_wrapper.v (AXI4-Lite)
+      - maps all fields above
+      - interfaces to PicoRV32 (or VexRiscv) soft core in Zynq PL
+4. Full FSM (merged)
+        reset
+          │
+          ▼
+      ┌────────┐
+      │  BIST  │  (startup health test, all 8 stages)
+      └───┬────┘
+          │ pass                 │ fail (all stages)
+          ▼                      ▼
+      ┌────────┐             ┌────────┐
+ ┌───▶│  WAIT  │             │  DEAD  │◀── ACTIVE_STAGES==0 at runtime
+ │    └───┬────┘             └────────┘
+ │        │ FIFO has ≥1 word   (only full reset recovers)
+ │        ▼
+ │    ┌────────┐
+ │    │  ES16  │  (host may burst-read while FIFO_COUNT>0)
+ │    └───┬────┘
+ │        │ read pops FIFO; generation refills in background
+ └────────┘
+Concurrently, at any state:
+ - fault_isolation_ctrl watches per-stage health_test flags
+     → on new fault: mask stage, ACTIVE_STAGES--, STAGE_FAULT bit set
+     → if ACTIVE_STAGES==0: force DEAD
+ - power_gate_ctrl watches ENABLE
+     → ENABLE=0: clock-gate all active stages, hold in WAIT (no new words generated)
+     → ENABLE 0→1: run warm-up counter, then resume generation
+5. Build Plan — Step by Step (Updated Timeline)
+Phase 0 — Setup (few days)
+Vivado + ZedBoard board files, RISC-V soft core (PicoRV32 recommended for fast bring-
+up), riscv32-unknown-elf-gcc toolchain.
+Phase 1 — Baseline core (Week 1–2)
+Build firo.v , garo.v , figaro_stage.v , health_test.v (RCT + APT per NIST SP
+800-90B), 8-stage trng_top.v — this reproduces the original paper's architecture (Fig.
+1/2).
+Apply KEEP / DONT_TOUCH constraints on RO feedback loops so Vivado synthesis doesn't
+optimize the oscillators away.
+Basic CSR (matching original Table 1) + AXI4-Lite wrapper.
+• 
+• 
+• 
+• 
+Instantiate PicoRV32 in Vivado block design, memory-map the CSR.
+Phase 2 — Baseline validation (Week 3)
+Capture 1000 sequences (1 MiB, or 128 KiB if UART-bandwidth-limited) with ENABLE
+always high, no faults, no FIFO (single-word mode).
+Run NIST STS (SP 800-22) and NIST EA (SP 800-90B).
+Confirm HS ≥ 0.9998, Hmin ≥ 0.98 — this is your control group, directly comparable to the
+source paper's numbers.
+Phase 3 — Add all three extensions (Week 3–5)
+3a. Fault isolation — fault_isolation_ctrl.v , extend CSR with ACTIVE_STAGES /
+STAGE_FAULT .
+3b. Power gating — power_gate_ctrl.v , extend CSR with ENABLE , add warm-up
+counter (parametrize the delay).
+3c. FIFO — entropy_fifo.v , extend CSR with FIFO_COUNT , wire background
+generation to push into FIFO instead of a single register.
+Update RISC-V firmware: functions to toggle ENABLE , poll ACTIVE_STAGES / STAGE_FAULT ,
+burst-read from FIFO_COUNT -many words, log everything over UART to host PC.
+Phase 4 — Experimental campaign (Week 5–7)
+Run these as independent sweeps first, then a combined 3-way sweep:
+Fault-isolation sweep: use Vivado VIO core to force stuck-at faults on 1,2,3,4 of 8 stages
+(logical fault injection, safe on ZedBoard). Re-run STS/EA at each fault count. Report max
+tolerable failures before HS < 0.9998. Measure recovery latency (fault→isolation, in cycles)
+vs. old full-reset approach.
+Power-gating sweep: vary ENABLE duty cycle (100/50/25/10%) × warm-up delay
+(0/10/100/1000 cycles). Re-run entropy tests at each point. Get power numbers from
+Vivado's post-implementation power estimator, plus (if available) an external USB power
+meter on the ZedBoard rail for always-on vs. gated comparison.
+FIFO/throughput sweep: vary FIFO depth (1/4/8/16 words). Measure sustained Mbps and
+host-stall cycles vs. depth. Show how deeper FIFO permits more aggressive gating (longer
+off-time) without host starvation — this is your key 3-way tradeoff figure.
+Combined 3-way characterization (your headline result): plot entropy quality / throughput /
+power together across a grid of (fault count) × (duty cycle) × (FIFO depth). Even a modest
+grid (e.g., 3×3×3 = 27 configurations) gives you a genuinely novel design-space figure
+nothing in the cited literature has.
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+• 
+1. 
+2. 
+3. 
+4. 
+Phase 5 — Resource/comparison table (Week 7)
+Pull LUT/FF/CLB usage from Vivado implementation reports: baseline vs. fully-extended
+design.
+Rebuild the original paper's Table 4 efficiency comparison (entropy rate ÷ resource
+consumption), now adding two new columns: max tolerable stage failures and energy
+per bit (nJ/bit or Mbps/mW).
+Phase 6 — Write the paper (Week 8+)
+Structure (mirrors source paper, extended):
+Introduction — cite the base paper explicitly; state the three limitations (irrecoverable
+DEAD, always-on power draw, per-word regeneration stall) as your motivating gaps.
+Architecture — one unified figure showing the extended FSM + CSR (your Table above),
+plus block diagrams of the three new controller modules.
+RISC-V Integration — PicoRV32 + AXI4-Lite CSR, firmware interface.
+Implementation Results — resource table (extends their Table 3).
+Experimental Validation — three subsections (fault, power, throughput) each with a figure
+like their Fig. 5/6, plus the combined 3-way sweep as your standout result.
+Comparison with State-of-the-Art — extended Table 4 with reliability + energy columns.
+Conclusion & Future Work — mention ESI-compliance, side-channel resilience, PQC-
+seeding as follow-ups (don't attempt them now).
+Bottom line
+This keeps everything on one shared architecture and one experimental pipeline, adds
+roughly 1–2 weeks versus the two-extension version, and gives you a genuinely multi-
+dimensional, publishable contribution rather than an incremental tweak. It's realistic for
+someone with your existing FPGA/RISC-V background on a ZedBoard.
+• 
+• 
+1. 
+2. 
+3. 
+4. 
+5. 
+6. 
+7. 

@@ -1,0 +1,44 @@
+# Vivado & Vitis build artifacts
+.Xil/
+vivado/
+vivado_build*/
+vitis_workspace*/
+*.jou
+*.log
+*.rpt
+*.str
+*.xsa
+*.bit
+*.ltx
+
+# IDE & agent metadata
+.agents/
+.vscode/
+
+# Raw TRNG entropy captures & binary dumps
+*.bin
+*.bin *
+*.bin_rest*
+*.elf
+
+# Executables & archives
+*.exe
+*.zip
+
+# Third-party test suites & external reference PDFs
+SP800-90B_EntropyAssessment/
+sts-2.1.2/
+ais31-testsuite-v1.0/
+ais31-testsuite-v1.0-master/
+ZedBoard_HW_UG_v2_2.pdf
+A_Robust_and_Portable_All-Digital_TRNG_Circuit_for_Extending_the_Instruction_Set_Architecture_of_RISC-V_Processors.pdf
+
+# Personal files, backups, & scratch artifacts
+*Resume*.pdf
+*.bak
+test_access.tex
+block copy.png
+comparison_results (1).pdf
+Phase_5_Experimental_Results (1).pdf
+__pycache__/
+*.pyc

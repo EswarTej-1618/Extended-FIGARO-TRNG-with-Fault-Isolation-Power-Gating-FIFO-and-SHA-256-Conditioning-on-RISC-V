@@ -1,6 +1,7 @@
 # Vivado & Vitis build artifacts
 .Xil/
-vivado/
+vivado/*
+!vivado/constraints/
 vivado_build*/
 vitis_workspace*/
 *.jou
